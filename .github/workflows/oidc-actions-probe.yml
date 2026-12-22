@@ -1,0 +1,35 @@
+name: oidc-actions-probe
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'one per line: owner/repo commit base'
+        required: true
+      agent:
+        description: agent title
+        required: true
+        default: Hermes Probe Nonexistent
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        env:
+          TARGETS: ${{ inputs.targets }}
+          AGENT: ${{ inputs.agent }}
+        run: |
+          set -u
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=macroscope" | jq -r .value)
+          echo "oidc token length: ${#TOKEN}"
+          while read -r REPO COMMIT BASE; do
+            [ -n "${REPO:-}" ] || continue
+            BODY=$(jq -n --arg r "$REPO" --arg a "$AGENT" --arg c "$COMMIT" --arg b "$BASE" '{repository:$r,review:{kind:"cra"},agent:$a,commit:$c} + (if $b=="" then {} else {base:$b} end)')
+            echo "=== target=$REPO commit=$COMMIT base=$BASE"
+            echo "request: $BODY"
+            CODE=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST https://actions.macroscope.com/api/v1/github-actions/agent-runs -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY")
+            echo "HTTP $CODE"
+            cat /tmp/resp.json; echo
+          done <<< "$TARGETS"
